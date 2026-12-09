@@ -75,7 +75,7 @@ sociodemographics <- c(
   "alivechildren_adm",
   "deadchildren_adm",
   "travelmethod_adm_new",      
-  "traveldist_adm",
+  "traveldist_adm_new",
   "watersource_adm",
   "waterpure_adm",
   "food_adm",
@@ -100,10 +100,11 @@ sociodemographics <- c(
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
   
  clinical = c(
-    "height_cm_adm",   # Height (cm)
-    "weight_kg_adm",   # Weight (kg)
-    "muac_mm_adm",     # MUAC (mm)
-    "temp_c_adm",      # Axillary temperature (Celsius)
+    "weight_for_age",   
+    "height_for_age",   
+    "muac_mm_adm",     
+    "temp_c_adm",      
+    "bmi_for_age",
 
     "respdistress_adm", # Severe respiratory distress
     "caprefill_adm",    # Capillary refill >= 3 seconds
@@ -111,13 +112,12 @@ sociodemographics <- c(
     "pallorcojunc_adm",
     "swelling_adm",
     "bloodtransfuse_adm",
-    "urinecolor_adm",
-    "dehydration_adm",  # Dehydration signs (Note: 34.1% missingness)
-    "rr_brpm_app_adm",  # Replace with rr_zscore_adm once computed
-    "hr_bpm_adm",       # Replace with hr_zscore_adm once computed
+    # "urinecolor_adm",
+    #"dehydration_adm",  # Dehydration signs (Note: 34.1% missingness)
+    "rr_zscore_adm",   # Replace with rr_zscore_adm once computed
+    "hr_zscore_adm",  # Replace with hr_zscore_adm once computed
     #"temp_c_adm",
     "spo2_adm",
-    "hypoxia", 
     # "bcgscar_adm",
     #"caprefill_adm",
     "dehydration_who",
@@ -155,23 +155,26 @@ lab <-  c(
   "glucose_mmolpl_adm_new",
   "hiv_status_new",
   "creatinineoutside_adm",
+  "urine_color_cat",
   "egfr_adm"                
 )
-
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Discharge Characteristic      -----
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
 
 discharge <-  c(
-
   # Discharge Status & Vitals
   "feedingstatus_dis",
   "temperature_dis",
   "spo2_dis",
-  "hypoxemia_dis",    
-  "concern_dis"
+  "hypoxemia_dis",  
+  "hypoxia", 
+  "concern_dis",
+  "transfusion_dis",
+  "dischstatus_dis"
 )
+
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # All Potential Predictors    -----
@@ -195,7 +198,7 @@ dat_impute <- dat_clean |>
 dim(dat_impute)
 length(predictors)
 
-setdiff(predictors, colnames(dat_impute)) # Predictors dont include the outcome var
+setdiff(predictors, colnames(dat_impute)) # Predictors don't include the outcome var
 setdiff(colnames(dat_impute), predictors) 
 n_distinct(predictors)
 
@@ -220,7 +223,7 @@ remove_var <-
   filter(PCMissing > 0.25)
 remove_var
 
-# Identify variables with near-zero variance in the stillbirth cohort
+# Identify variables with near-zero variance
 #  Note: the outcome probably has near-zero variance too but don't remove
 nearZeroVar(dat_impute, names = TRUE)
 near_zero_var <- nearZeroVar(dat_impute %>% select(-pd_outcome), names = TRUE)
@@ -236,6 +239,10 @@ dat_impute <- dat_impute %>%
   select(pd_outcome,
          all_of(predictors_removed))
 
+# Convert the outcome to a factor for classification
+dat_impute$pd_outcome <- factor(dat_impute$pd_outcome, levels = c(1, 0), labels = c("Died", "Survived"))
+
+# Set seed for reproducibility
 set.seed(261119)
 dat_impute <- kNN(dat_impute, imp_var = FALSE)
 
@@ -257,11 +264,11 @@ fitControl <- trainControl(method = "cv", # Cross-fold validation
                            allowParallel = TRUE) # Enable parallel processing
 
 # Tuning grid for parameter search
-glmnGrid <- expand.grid(alpha = seq(.1, 0.9, by = 0.2),
+glmnGrid <- expand.grid(alpha = seq(0.1, 0.9, by = 0.2),
                         lambda = seq(0.01, 0.1, by = 0.01))
 
 # Empty vector to store results
-perf_glmnet_obstetric_cv <- data.frame(Threshold = rep(NA, N),
+perf_glmnet_cv <- data.frame(Threshold = rep(NA, N),
                                        Spec = NA,
                                        Sens = NA, 
                                        AUC = NA,
@@ -292,9 +299,135 @@ for (i in 1:N) {
   train_set <- dat_impute[-folds[[i]], ]
   test_set <- dat_impute[folds[[i]], ]
   
+  # Fit model
+  set.seed(261207)
+  elastic_net_fold <- 
+    train(pd_outcome ~ .,
+          data = train_set,
+          method = "glmnet",
+          tuneGrid = glmnGrid,
+          preProc = c("center", "scale"), # center and scale variables 
+          metric = "ROC",
+          trControl = fitControl) 
+  
+  # Predictions
+  predictions_fold <- predict(elastic_net_fold, test_set, "prob")
+  
+  perf_glmnet_cv$Survived[i] <- predictions_fold$Survived
+  perf_glmnet_cv$Died[i] <- predictions_fold$Died
+  
+  # ROC
+  roc_fold <- roc(test_set$pd_outcome, predictions_fold$Died, ci = TRUE)
+  
+  # Get optimal cut-offs
+  coords_fold <- pROC::coords(roc_fold, "all")
+  coords_fold_youden <- pROC::coords(roc_fold, "best", best.method = "youden")
+  
+  perf_glmnet_cv$Threshold[i] <- coords_fold_youden$threshold
+  
+  # Classification at optimal cut-off and true classes
+  predictions_fold <- predictions_fold %>% 
+    mutate(
+      CutoffClasses = factor(ifelse(Died > coords_fold_youden$threshold, "Died", "Survived"),
+      levels = c("Died", "Survived")),
+      TrueClasses = factor(test_set$pd_outcome, levels = c("Died", "Survived")))
+  
+  # Confusion matrix using optimal cut-off
+  confusion_matrix_fold <- confusionMatrix(predictions_fold$CutoffClasses, 
+                                           predictions_fold$TrueClasses,
+                                           mode = "everything",
+                                           positive = "Died")
+  print(confusion_matrix_fold)
+  
+  # Store performance metrics
+  perf_glmnet_cv$Sens[i] <- confusion_matrix_fold$byClass[1]
+  perf_glmnet_cv$Spec[i] <- confusion_matrix_fold$byClass[2]
+  perf_glmnet_cv$AUC[i] <- roc_fold$auc
+  
+  perf_glmnet_cv$PPV[i] <- confusion_matrix_fold$byClass[3]
+  perf_glmnet_cv$NPV[i] <- confusion_matrix_fold$byClass[4]
+  perf_glmnet_cv$F1[i] <- confusion_matrix_fold$byClass[7]
+  
+  # Precision, recall, and PRAUC
+  pr_curve_fold <- pr.curve(predictions_fold$Died[predictions_fold$TrueClasses == "Died"],
+                            predictions_fold$Survived[predictions_fold$TrueClasses == "Survived"],
+                            curve = TRUE)
+  
+  perf_glmnet_cv$PRAUC[i] <- pr_curve_fold$auc.integral
+  
+  # Brier score: mean((predicted_prob - actual_0_1)^2)
+  perf_glmnet_cv$BrierScore[i] <- mean(
+    (predictions_fold$Died - ifelse(predictions_fold$TrueClasses == "Died", 1, 0))^2
+  )
+  
+  # Variable importance 
+  if (i == 1) {
+    var_imp_glmnet_cv <- data.frame(varImp(elastic_net_fold)$importance)
+    var_imp_glmnet_cv <- cbind(var_imp_glmnet_cv, replicate(9, var_imp_glmnet_cv))
+    colnames(var_imp_glmnet_cv) <- paste0("Fold", 1:N)
+    var_imp_glmnet_cv[, 2:N] <- NA
+  } else {
+    var_imp_glmnet_cv[,i] <- varImp(elastic_net_fold)$importance
+  }
 }
 
 # End parallel processing
 stopCluster(cl)
 
 
+## ~~~~~~~~~~
+## Average cv performance ####
+## ~~~~~~~~~~
+
+# Average performance across fold
+perf_glmnet_cv <- round(perf_glmnet_cv, 3) %>% 
+  rbind(round(apply(perf_glmnet_cv, 2, mean), 3))
+
+# Add column for Fold
+perf_glmnet_cv <- perf_glmnet_cv %>% 
+  rownames_to_column(var = "Fold")
+perf_glmnet_cv$Fold[11] <- "Average"
+
+
+## ~~~~~~~~~~
+## Average variable importance ####
+## ~~~~~~~~~~
+
+# Get average rank of variable importance
+rank_glmnet_cv <- apply(var_imp_glmnet_cv, 2, function(X) rank(-X))
+ave_rank_glmnet_cv <- apply(rank_glmnet_cv, 1, mean) %>% 
+  sort() %>% 
+  data.frame() %>% 
+  rownames_to_column(var = "Variable") %>% 
+  mutate(Variable = factor(Variable, levels = Variable))
+colnames(ave_rank_glmnet_cv)[2] <- "Rank"
+
+# How many times variable was in top 8
+count_rank_glmnet_cv <- apply(rank_glmnet_cv, 1, function(X) sum(X %in% 1:8)) %>% 
+  sort(decreasing = TRUE) %>% 
+  data.frame() %>% 
+  rownames_to_column(var = "Variable")
+
+# Combine
+ave_rank_glmnet_cv$Selected <- count_rank_glmnet_cv$.[match(ave_rank_glmnet_cv$Variable, 
+                                                            count_rank_glmnet_cv$Variable)]
+
+ave_rank_glmnet_cv %>% 
+  arrange(desc(Selected)) %>% 
+  slice(1:20)
+
+write.csv(ave_rank_glmnet_cv, "Results/ave_rank_glmnet_cv.csv")
+write.csv(perf_glmnet_cv, "Results/elastic_net_10fold_metrics.csv")
+
+# Save
+saveRDS(elastic_net_fold, "Workspace/elastic_net_pd_mortality.rds")
+
+save(
+  dat_clean,
+  dat_impute,
+  elastic_net_fold,
+  perf_glmnet_cv,
+  ave_rank_glmnet_cv,
+  folds,
+  file = "Workspace/sdoc_baseline_model.RData"
+)

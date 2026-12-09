@@ -1,5 +1,5 @@
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# 04_SELECTION CRITERIA   ############
+# 04_SELECTION CRITERIA   ###########
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Clear
@@ -12,6 +12,8 @@ rm(list = ls())
 # For data manipulations
 packages <- c(
   "broom",
+  "dplyr",
+  "tidyr",
   "here",
   "ggplot2",
   "summarytools",
@@ -90,7 +92,7 @@ message("Screened: ", n_distinct(dat_raw$studyid_adm), " children")
 # Enrollment: 3798
 # Using the cleaned data
 nrow(dat_clean)
-message("Enrolled: ", n_distinct(dat_clean$studyid_adm))
+message("Enrolled: ", n_distinct(dat_clean$studyid_adm), " children")
 
 # In hospital death: 62
 inhospital_outcome <- table(dat_clean$death_dis)
@@ -141,15 +143,17 @@ n_distinct(pd_outcome$studyid_adm)
 
 # Participants with 6-Months of Follow-Up complete: 3090
 # Keep Participants with Complete 6-Month Follow-Up OR Who Died Post-Discharge
-table(dat_clean$redcap_event_name)
+# After updating more children have 6-Month Follow-Up complete from 3090 to 3366
+table(dat_clean$redcap_event_name, useNA = "ifany")
 six_month_complete <- subset(dat_clean, redcap_event_name == "6 month discharge")
 dat_clean <- subset(dat_clean, studyid_adm %in% c(six_month_complete$studyid_adm, pd_outcome$studyid_adm))
-n_distinct(dat_clean$studyid_adm)
+n_distinct(dat_clean$studyid_adm) 
 
 # Post discharge outcome
 table(dat_clean$healthstatus_fol_new, useNA = "ifany")
 dat_clean$pd_outcome <- ifelse(dat_clean$healthstatus_fol_new == "Died", 1, 0) 
 child_outcome <- table(dat_clean$pd_outcome, useNA = "ifany")
 print(child_outcome)
-cat("Survived: 2967 | Died: 123")
+cat("Survived: 3239 | Died: 127") # Previous cat("Survived: 2967 | Died: 123")
+
 
