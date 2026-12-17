@@ -312,7 +312,7 @@ for (i in 1:N) {
   set.seed(261207)
   elastic_net_fold <- 
     train(pd_outcome ~ .,
-          data = train_set,
+          data = train_set, 
           method = "glmnet",
           tuneGrid = glmnGrid,
           preProc = c("center", "scale"), # center and scale variables 
@@ -1215,7 +1215,7 @@ coef_reduced <- data.frame(
   row.names  = NULL
 )
 
-# Export
+# Export coefficients ----
 write.xlsx(coef_reduced, paste0("Results/Model Results/Coefficients Reduced2 (", Sys.Date(), ").xlsx"),
            colWidths = "auto", rowNames = TRUE)
 
@@ -1243,17 +1243,17 @@ glmnGrid <- expand.grid(alpha = seq(0.1, 0.9, by = 0.2),
                         lambda = seq(0.01, 0.1, by = 0.01))
 
 # Empty vector to store results
-perf_glmnet_cv <- data.frame(Threshold = rep(NA, N),
-                             Spec = NA,
-                             Sens = NA, 
-                             AUC = NA,
-                             PPV = NA,
-                             NPV = NA,
-                             PRAUC = NA,
-                             F1 = NA,
-                             BrierScore = NA,
-                             Survived = NA,
-                             Died = NA
+perf_glmnet_cv2 <- data.frame(Threshold = rep(NA, N),
+                              Spec = NA,
+                              Sens = NA, 
+                              AUC = NA,
+                              PPV = NA,
+                              NPV = NA,
+                              PRAUC = NA,
+                              F1 = NA,
+                              BrierScore = NA,
+                              Survived = NA,
+                              Died = NA
 )
 
 
@@ -1291,8 +1291,8 @@ for (i in 1:N) {
   # Predictions
   predictions_fold <- predict(elastic_net_fold, test_set, "prob")
   
-  perf_glmnet_cv$Survived[i] <- mean(predictions_fold$Died[test_set$pd_outcome == "Survived"])
-  perf_glmnet_cv$Died[i] <- mean(predictions_fold$Died[test_set$pd_outcome == "Died"])
+  perf_glmnet_cv2$Survived[i] <- mean(predictions_fold$Died[test_set$pd_outcome == "Survived"])
+  perf_glmnet_cv2$Died[i] <- mean(predictions_fold$Died[test_set$pd_outcome == "Died"])
   
   # ROC
   roc_fold <- roc(test_set$pd_outcome, predictions_fold$Died, ci = TRUE)
@@ -1301,7 +1301,7 @@ for (i in 1:N) {
   coords_fold <- pROC::coords(roc_fold, "all")
   coords_fold_youden <- pROC::coords(roc_fold, "best", best.method = "youden")
   
-  perf_glmnet_cv$Threshold[i] <- coords_fold_youden$threshold
+  perf_glmnet_cv2$Threshold[i] <- coords_fold_youden$threshold
   
   # Classification at optimal cut-off and true classes
   predictions_fold <- predictions_fold %>% 
@@ -1318,23 +1318,23 @@ for (i in 1:N) {
   print(confusion_matrix_fold)
   
   # Store performance metrics
-  perf_glmnet_cv$Sens[i] <- confusion_matrix_fold$byClass[1]
-  perf_glmnet_cv$Spec[i] <- confusion_matrix_fold$byClass[2]
-  perf_glmnet_cv$AUC[i] <- roc_fold$auc
+  perf_glmnet_cv2$Sens[i] <- confusion_matrix_fold$byClass[1]
+  perf_glmnet_cv2$Spec[i] <- confusion_matrix_fold$byClass[2]
+  perf_glmnet_cv2$AUC[i] <- roc_fold$auc
   
-  perf_glmnet_cv$PPV[i] <- confusion_matrix_fold$byClass[3]
-  perf_glmnet_cv$NPV[i] <- confusion_matrix_fold$byClass[4]
-  perf_glmnet_cv$F1[i] <- confusion_matrix_fold$byClass[7]
+  perf_glmnet_cv2$PPV[i] <- confusion_matrix_fold$byClass[3]
+  perf_glmnet_cv2$NPV[i] <- confusion_matrix_fold$byClass[4]
+  perf_glmnet_cv2$F1[i] <- confusion_matrix_fold$byClass[7]
   
   # Precision, recall, and PRAUC
   pr_curve_fold <- pr.curve(predictions_fold$Died[predictions_fold$TrueClasses == "Died"],
                             predictions_fold$Died[predictions_fold$TrueClasses == "Survived"],
                             curve = TRUE)
   
-  perf_glmnet_cv$PRAUC[i] <- pr_curve_fold$auc.integral
+  perf_glmnet_cv2$PRAUC[i] <- pr_curve_fold$auc.integral
   
   # Brier score: mean((predicted_prob - actual_0_1)^2)
-  perf_glmnet_cv$BrierScore[i] <- mean(
+  perf_glmnet_cv2$BrierScore[i] <- mean(
     (predictions_fold$Died - ifelse(predictions_fold$TrueClasses == "Died", 1, 0))^2
   )
   
@@ -1389,13 +1389,13 @@ stopCluster(cl)
 ## ~~~~~~~~~~
 
 # Average performance across fold
-perf_glmnet_cv <- round(perf_glmnet_cv, 3) %>% 
-  rbind(round(apply(perf_glmnet_cv, 2, mean), 3))
+perf_glmnet_cv2 <- round(perf_glmnet_cv2, 3) %>% 
+  rbind(round(apply(perf_glmnet_cv2, 2, mean), 3))
 
 # Add column for Fold
-perf_glmnet_cv <- perf_glmnet_cv %>% 
+perf_glmnet_cv2 <- perf_glmnet_cv2 %>% 
   rownames_to_column(var = "Fold")
-perf_glmnet_cv$Fold[11] <- "Average"
+perf_glmnet_cv2$Fold[11] <- "Average"
 
 
 ## ~~~~~~~~~~
@@ -1403,45 +1403,31 @@ perf_glmnet_cv$Fold[11] <- "Average"
 ## ~~~~~~~~~~
 
 # Get average rank of variable importance
-rank_glmnet_cv <- apply(Filter(is.numeric, model_importance_cv), 2, function(X) rank(-X))
-rownames(rank_glmnet_cv) <- model_importance_cv$variable
+rank_glmnet_cv2 <- apply(Filter(is.numeric, model_importance_cv), 2, function(X) rank(-X))
+rownames(rank_glmnet_cv2) <- model_importance_cv$variable
 
-ave_rank_glmnet_cv <- apply(rank_glmnet_cv, 1, mean) %>% 
+ave_rank_glmnet_cv2 <- apply(rank_glmnet_cv2, 1, mean) %>% 
   sort() %>% 
   data.frame() %>% 
   rownames_to_column(var = "Variable") %>% 
   mutate(Variable = factor(Variable, levels = Variable))
-colnames(ave_rank_glmnet_cv)[2] <- "Rank"
+colnames(ave_rank_glmnet_cv2)[2] <- "Rank"
 
 # How many times variable was in top 8
-count_rank_glmnet_cv <- apply(rank_glmnet_cv, 1, function(X) sum(X %in% 1:8)) %>% 
+count_rank_glmnet_cv2 <- apply(rank_glmnet_cv2, 1, function(X) sum(X %in% 1:8)) %>% 
   sort(decreasing = TRUE) %>% 
   data.frame() %>% 
   rownames_to_column(var = "Variable")
 
 # Combine
-ave_rank_glmnet_cv$Selected <- count_rank_glmnet_cv$.[match(ave_rank_glmnet_cv$Variable, 
-                                                            count_rank_glmnet_cv$Variable)]
+ave_rank_glmnet_cv2$Selected <- count_rank_glmnet_cv2$.[match(ave_rank_glmnet_cv2$Variable, 
+                                                              count_rank_glmnet_cv2$Variable)]
 
-ave_rank_glmnet_cv |> 
+ave_rank_glmnet_cv2 |> 
   filter(!Variable %in% c("_baseline_", "_full_model_")) |> 
   arrange(desc(Selected)) |> 
   slice(1:20)
 
-write.csv(ave_rank_glmnet_cv, paste0("Results/Model Results/Final admission Ave rank importance with 10folds ", Sys.Date(), ".csv"))
-write.csv(perf_glmnet_cv, paste0("Results/Model Results/Final admission 10fold_metrics ", Sys.Date(), ".csv"))
-
-# Save the results
-save(
-  dat_clean,
-  dat_impute,
-  train_set,
-  test_set,
-  elastic_net_fold,
-  perf_glmnet_cv,
-  ave_rank_glmnet_cv,
-  folds,
-  file = "Workspace/sdoc_final_baseline_admission_model.RData"
-)
-
+write.csv(ave_rank_glmnet_cv2, paste0("Results/Model Results/Final admission Ave rank importance with 10folds ", Sys.Date(), ".csv"))
+write.csv(perf_glmnet_cv2, paste0("Results/Model Results/Final admission 10fold_metrics ", Sys.Date(), ".csv"))
 
