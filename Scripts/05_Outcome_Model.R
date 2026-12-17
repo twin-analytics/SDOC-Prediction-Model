@@ -903,9 +903,9 @@ save(
   file = "Workspace/sdoc_reduced_model.RData"
 )
 
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# REDUCED MODEL + DISCHARGE VARS  -----
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# REDUCED MODEL + FEEDING STATUS AT DISCHARGE  -----
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Use the 8 top variables from baseline model
 reduced_vars <- c("malariastatuspos_adm",
@@ -917,15 +917,7 @@ reduced_vars <- c("malariastatuspos_adm",
                   "traveldist_adm_new",
                   "respdistress_adm")
 
-discharge <-  c("feedingstatus_dis",
-                "temperature_dis",
-                "spo2_dis",
-                # "hypoxemia_dis", # nzv
-                # "hypoxia_dis", # nzv
-                "concern_dis",
-                "transfusion_dis",
-                # "dischstatus_dis", # nzv
-                "rr_zscore_dis")
+discharge <-  c("feedingstatus_dis")
 
 # Combine all intended predictors
 selected_vars <- c(reduced_vars, discharge)
@@ -1126,12 +1118,13 @@ count_rank_glmnet_increased_cv <- apply(rank_glmnet_increased_cv, 1, function(X)
 ave_rank_glmnet_increased_cv$Selected <- count_rank_glmnet_increased_cv$.[match(ave_rank_glmnet_increased_cv$Variable, 
                                                                                 count_rank_glmnet_increased_cv$Variable)]
 
-ave_rank_glmnet_increased_cv %>% 
-  arrange(desc(Selected)) %>% 
+ave_rank_glmnet_increased_cv |> 
+  filter(!Variable %in% c("_baseline_", "_full_model_")) |> 
+  arrange(desc(Selected)) |>  
   slice(1:20)
 
-write.csv(ave_rank_glmnet_increased_cv, paste0("Results/Average rank variable importance discharge model ", Sys.Date(), ".csv"))
-write.csv(perf_glmnet_increased_cv, paste0("Results/Increased_model_metrics ", Sys.Date(), ".csv"))
+write.csv(ave_rank_glmnet_increased_cv, paste0("Results/Model Results/Average rank variable importance discharge model ", Sys.Date(), ".csv"))
+write.csv(perf_glmnet_increased_cv, paste0("Results/Model Results/Increased_model_metrics ", Sys.Date(), ".csv"))
 
 # Save
 save(
@@ -1147,7 +1140,7 @@ save(
 )
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# FINAL MODEL                 #####
+# REDUCED COEFFICIENT MODEL    #####
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Machine learning parameters 
@@ -1430,4 +1423,68 @@ ave_rank_glmnet_cv2 |>
 
 write.csv(ave_rank_glmnet_cv2, paste0("Results/Model Results/Final admission Ave rank importance with 10folds ", Sys.Date(), ".csv"))
 write.csv(perf_glmnet_cv2, paste0("Results/Model Results/Final admission 10fold_metrics ", Sys.Date(), ".csv"))
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# FINAL COEFFICIENT MODEL      #####
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Machine learning parameters 
+fitControl <- trainControl(method = "cv", # Cross-fold validation
+                           number = 10,  # 10 folds
+                           classProbs = TRUE, # Predicted class probabilities 
+                           summaryFunction = allStats, # Summary stats
+                           savePredictions = TRUE, # Save the predictions
+                           allowParallel = TRUE) # Enable parallel processing
+
+# Tuning grid for parameter search
+glmnGrid <- expand.grid(alpha = seq(0.1, 0.9, by = 0.2),
+                        lambda = seq(0.01, 0.1, by = 0.01))
+
+# Number of cores for parallel processing
+n_cores <- detectCores() - 1
+
+# create the cluster for caret to use
+cl <- makePSOCKcluster(n_cores)
+registerDoParallel(cl)
+
+# Fit model
+set.seed(261217)
+final_elastic_net2 <- 
+  train(pd_outcome ~ .,
+        data = dat_impute[, c("pd_outcome", reduced_vars, discharge)],
+        method = "glmnet",
+        tuneGrid = glmnGrid,
+        preProc = c("center", "scale"), # center and scale variables 
+        metric = "ROC",
+        trControl = fitControl) 
+
+# End parallel processing
+stopCluster(cl)
+
+# Performance
+getTrainPerf(final_elastic_net2)
+final_elastic_net2$resample
+
+# Find best tuning
+final_elastic_net2$bestTune 
+
+## ~~~~~~~~~~~~~~~~~
+## Coefficients ####
+## ~~~~~~~~~~~~~~~~~
+# Model coefficients
+
+# Extract coefficients at the optimal lambda
+coef_matrix <- coef(final_elastic_net2$finalModel, s = final_elastic_net2$bestTune$lambda)
+
+# Save best model coefficients 
+coef_reduced <- data.frame(
+  Variable   = rownames(coef_matrix),
+  Log_Odds   = round(as.numeric(coef_matrix), 4),
+  row.names  = NULL
+)
+
+# Export coefficients ----
+write.xlsx(coef_reduced, paste0("Results/Model Results/Coefficients Reduced + discharge feeding (", Sys.Date(), ").xlsx"),
+           colWidths = "auto", rowNames = TRUE)
+
 
