@@ -244,7 +244,8 @@ dat_impute <- dat_impute %>%
          all_of(predictors_removed))
 
 # Convert the outcome to a factor for classification
-dat_impute$pd_outcome <- factor(dat_impute$pd_outcome, levels = c(1, 0), labels = c("Died", "Survived"))
+table(dat_impute$pd_outcome)
+dat_impute$pd_outcome <- factor(dat_impute$pd_outcome, levels = c(0, 1), labels = c("Survived", "Died"))
 
 # Set seed for reproducibility
 set.seed(261119)
@@ -1206,7 +1207,8 @@ coef_reduced <- data.frame(
   Log_Odds   = round(as.numeric(coef_matrix), 4),
   Odds_Ratio = round(exp(as.numeric(coef_matrix)), 3),
   row.names  = NULL
-)
+) |> 
+  filter(Log_odds != 0)
 
 # Export coefficients ----
 write.xlsx(coef_reduced, paste0("Results/Model Results/Coefficients Reduced2 (", Sys.Date(), ").xlsx"),
@@ -1468,6 +1470,11 @@ final_elastic_net2$resample
 # Find best tuning
 final_elastic_net2$bestTune 
 
+# Mean and standard deviation
+final_elastic_net2$preProcess$mean
+final_elastic_net2$preProcess$std
+
+
 ## ~~~~~~~~~~~~~~~~~
 ## Coefficients ####
 ## ~~~~~~~~~~~~~~~~~
@@ -1480,11 +1487,17 @@ coef_matrix <- coef(final_elastic_net2$finalModel, s = final_elastic_net2$bestTu
 coef_reduced <- data.frame(
   Variable   = rownames(coef_matrix),
   Log_Odds   = round(as.numeric(coef_matrix), 4),
-  row.names  = NULL
-)
+  row.names  = NULL) |>
+  mutate(
+    Mean = unname(round(final_elastic_net2$preProcess$mean[Variable], 4)),
+    SD = unname(round(final_elastic_net2$preProcess$std[Variable], 4))) |> 
+  filter(Log_Odds != 0)
+
+# coef_export <- data.frame(lapply(coef_reduced, unname))
 
 # Export coefficients ----
-write.xlsx(coef_reduced, paste0("Results/Model Results/Coefficients Reduced + discharge feeding (", Sys.Date(), ").xlsx"),
+write.xlsx(coef_reduced, paste0("Results/Model Results/Coefficients Reduced + discharge2 feeding (", Sys.Date(), ").xlsx"),
            colWidths = "auto", rowNames = TRUE)
+
 
 
